@@ -131,6 +131,15 @@ defmodule Membrane.MP4.Demuxer.CMAF.Engine do
       box_type when box_type in @ignored_boxes ->
         {[], engine}
 
+      :ftyp ->
+        {[], engine}
+
+      :moov ->
+        {tracks_info_raw, moov_timescales} = SamplesInfo.read_moov(box)
+        tracks_info = reject_unsupported_tracks_info(tracks_info_raw)
+
+        {[], %{engine | tracks_info: tracks_info, last_timescales: moov_timescales}}
+
       :sidx ->
         engine =
           engine

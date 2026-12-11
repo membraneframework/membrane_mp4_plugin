@@ -23,6 +23,40 @@ defmodule Membrane.MP4.Demuxer.CMAF.DemuxerTest do
     end
   end
 
+  describe "handling a new header between segments" do
+    test "produces the same samples when the same header is fed again" do
+      header = File.read!("test/fixtures/cmaf/ref_video_header.mp4")
+      segment1 = File.read!("test/fixtures/cmaf/ref_video_segment1.m4s")
+      segment2 = File.read!("test/fixtures/cmaf/ref_video_segment2.m4s")
+
+      {:ok, expected_samples, _engine} =
+        Engine.new() |> Engine.feed!(header <> segment1 <> segment2) |> Engine.pop_samples()
+
+      {:ok, samples, _engine} =
+        Engine.new()
+        |> Engine.feed!(header <> segment1 <> header <> segment2)
+        |> Engine.pop_samples()
+
+      assert samples != []
+      assert samples == expected_samples
+    end
+
+    test "switches to the tracks described by the new header" do
+      video = read_header_and_segment("ref_video")
+      audio = read_header_and_segment("ref_audio")
+
+      {:ok, video_samples, _engine} = Engine.new() |> Engine.feed!(video) |> Engine.pop_samples()
+      audio_engine = Engine.new() |> Engine.feed!(audio)
+      {:ok, audio_samples, _engine} = Engine.pop_samples(audio_engine)
+
+      engine = Engine.new() |> Engine.feed!(video <> audio)
+      {:ok, samples, _engine} = Engine.pop_samples(engine)
+
+      assert samples == video_samples ++ audio_samples
+      assert Engine.get_tracks_info(engine) == Engine.get_tracks_info(audio_engine)
+    end
+  end
+
   describe "emsg metadata" do
     test "attaches emsg_pts_ms and emsg_message_data to samples from fragments with emsg box" do
       fixture = File.read!("test/fixtures/cmaf/emsg.mp4")
@@ -384,6 +418,11 @@ defmodule Membrane.MP4.Demuxer.CMAF.DemuxerTest do
       assert Enum.map(samples, & &1.payload) ==
                [<<1, 1, 1, 1>>, <<2, 2, 2, 2>>, <<3, 3, 3, 3>>, <<4, 4, 4, 4>>]
     end
+  end
+
+  defp read_header_and_segment(name) do
+    File.read!("test/fixtures/cmaf/#{name}_header.mp4") <>
+      File.read!("test/fixtures/cmaf/#{name}_segment1.m4s")
   end
 
   defp box(type, body), do: <<8 + byte_size(body)::32, type::binary, body::binary>>
