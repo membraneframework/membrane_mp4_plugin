@@ -24,57 +24,28 @@ defmodule Membrane.MP4.Demuxer.CMAF.DemuxerTest do
   end
 
   describe "handling a new header between segments" do
-    test "produces the same samples when the same header is fed again" do
-      header = File.read!("test/fixtures/cmaf/ref_video_header.mp4")
-      segment1 = File.read!("test/fixtures/cmaf/ref_video_segment1.m4s")
-      segment2 = File.read!("test/fixtures/cmaf/ref_video_segment2.m4s")
-
-      {:ok, expected_samples, _engine} =
-        Engine.new() |> Engine.feed!(header <> segment1 <> segment2) |> pop_samples()
-
-      {:ok, samples, _engine} =
-        Engine.new()
-        |> Engine.feed!(header <> segment1 <> header <> segment2)
-        |> pop_samples()
-
-      assert samples != []
-      assert samples == expected_samples
-    end
-
-    test "switches to the tracks described by the new header" do
+    test "pops the tracks info in the place where a header changed it" do
       video = read_header_and_segment("ref_video")
       audio = read_header_and_segment("ref_audio")
 
-      {:ok, video_samples, _engine} = Engine.new() |> Engine.feed!(video) |> pop_samples()
+      {:ok, [video_tracks_info | video_samples], _engine} =
+        Engine.new() |> Engine.feed!(video) |> Engine.pop_samples_and_tracks_info()
+
       audio_engine = Engine.new() |> Engine.feed!(audio)
-      {:ok, audio_samples, _engine} = pop_samples(audio_engine)
 
-      engine = Engine.new() |> Engine.feed!(video <> audio)
-      {:ok, samples, _engine} = pop_samples(engine)
+      {:ok, audio_tracks_info_and_samples, _engine} =
+        Engine.pop_samples_and_tracks_info(audio_engine)
 
-      assert samples == video_samples ++ audio_samples
+      engine = Engine.new() |> Engine.feed!(video <> video <> audio)
+      {:ok, samples_and_tracks_info, _engine} = Engine.pop_samples_and_tracks_info(engine)
+
+      assert {:tracks_info, %{1 => %Membrane.H264{}}} = video_tracks_info
+
+      assert samples_and_tracks_info ==
+               [video_tracks_info] ++
+                 video_samples ++ video_samples ++ audio_tracks_info_and_samples
+
       assert Engine.get_tracks_info(engine) == Engine.get_tracks_info(audio_engine)
-    end
-
-    test "reports the tracks info in the place where a header changed it" do
-      video = read_header_and_segment("ref_video")
-      audio = read_header_and_segment("ref_audio")
-
-      {:ok, samples_and_tracks_info, _engine} =
-        Engine.new()
-        |> Engine.feed!(video <> video <> audio)
-        |> Engine.pop_samples_and_tracks_info()
-
-      assert [
-               {{:tracks_info, %{1 => %Membrane.H264{}}}, 0},
-               {{:tracks_info, %{1 => %Membrane.AAC{}}}, audio_tracks_info_index}
-             ] =
-               samples_and_tracks_info
-               |> Enum.with_index()
-               |> Enum.filter(&match?({{:tracks_info, _tracks_info}, _index}, &1))
-
-      {:ok, video_samples, _engine} = Engine.new() |> Engine.feed!(video) |> pop_samples()
-      assert audio_tracks_info_index == 1 + 2 * length(video_samples)
     end
 
     test "makes the element send the new stream format" do
