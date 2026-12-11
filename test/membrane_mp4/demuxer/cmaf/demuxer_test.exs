@@ -55,6 +55,57 @@ defmodule Membrane.MP4.Demuxer.CMAF.DemuxerTest do
       assert samples == video_samples ++ audio_samples
       assert Engine.get_tracks_info(engine) == Engine.get_tracks_info(audio_engine)
     end
+
+    test "reports the tracks info in the place where a header changed it" do
+      video = read_header_and_segment("ref_video")
+      audio = read_header_and_segment("ref_audio")
+
+      {:ok, samples_and_tracks_info, _engine} =
+        Engine.new()
+        |> Engine.feed!(video <> video <> audio)
+        |> Engine.pop_samples_and_tracks_info()
+
+      assert [
+               {{:tracks_info, %{1 => %Membrane.H264{}}}, 0},
+               {{:tracks_info, %{1 => %Membrane.AAC{}}}, audio_tracks_info_index}
+             ] =
+               samples_and_tracks_info
+               |> Enum.with_index()
+               |> Enum.filter(&match?({{:tracks_info, _tracks_info}, _index}, &1))
+
+      {:ok, video_samples, _engine} = Engine.new() |> Engine.feed!(video) |> Engine.pop_samples()
+      assert audio_tracks_info_index == 1 + 2 * length(video_samples)
+    end
+
+    test "makes the element send the new stream format" do
+      pipeline =
+        start_pipeline_with_testing_sink!([
+          "ref_video_header.mp4",
+          "ref_video_segment1.m4s",
+          "ref_video_hevc_header.mp4",
+          "ref_video_hevc_segment1.m4s"
+        ])
+
+      assert_sink_stream_format(pipeline, :sink, %Membrane.H264{})
+      assert_sink_stream_format(pipeline, :sink, %Membrane.H265{})
+      assert_end_of_stream(pipeline, :sink)
+      assert :ok == Pipeline.terminate(pipeline)
+    end
+
+    @tag :capture_log
+    test "makes the element raise when the set of tracks changes" do
+      Process.flag(:trap_exit, true)
+
+      pipeline =
+        start_pipeline_with_testing_sink!([
+          "ref_video_header.mp4",
+          "ref_video_segment1.m4s",
+          "muxed_audio_video/header.mp4"
+        ])
+
+      assert_receive {:EXIT, ^pipeline, {:membrane_child_crash, :demuxer, {error, _stack}}}
+      assert Exception.message(error) =~ "changed the set of tracks"
+    end
   end
 
   describe "emsg metadata" do
@@ -418,6 +469,19 @@ defmodule Membrane.MP4.Demuxer.CMAF.DemuxerTest do
       assert Enum.map(samples, & &1.payload) ==
                [<<1, 1, 1, 1>>, <<2, 2, 2, 2>>, <<3, 3, 3, 3>>, <<4, 4, 4, 4>>]
     end
+  end
+
+  defp start_pipeline_with_testing_sink!(fixtures) do
+    spec =
+      child(:source, %Membrane.Testing.Source{
+        output: Enum.map(fixtures, &File.read!(Path.join("test/fixtures/cmaf", &1))),
+        stream_format: %Membrane.RemoteStream{type: :bytestream}
+      })
+      |> child(:demuxer, Membrane.MP4.Demuxer.CMAF)
+      |> via_out(Pad.ref(:output, 1))
+      |> child(:sink, Membrane.Testing.Sink)
+
+    Pipeline.start_link_supervised!(spec: spec)
   end
 
   defp read_header_and_segment(name) do

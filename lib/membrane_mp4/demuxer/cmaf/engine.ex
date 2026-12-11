@@ -93,6 +93,17 @@ defmodule Membrane.MP4.Demuxer.CMAF.Engine do
   """
   @spec pop_samples(t()) :: {:ok, [Sample.t()], t()}
   def pop_samples(%__MODULE__{} = engine) do
+    {:ok, samples_and_tracks_info, engine} = pop_samples_and_tracks_info(engine)
+    {:ok, Enum.filter(samples_and_tracks_info, &is_struct(&1, Sample)), engine}
+  end
+
+  @doc """
+  Works like `pop_samples/1`, but the list also holds a `{:tracks_info, tracks_info}` entry
+  in each place where a CMAF header set or changed the tracks information.
+  """
+  @spec pop_samples_and_tracks_info(t()) ::
+          {:ok, [Sample.t() | {:tracks_info, %{(track_id :: integer()) => struct()}}], t()}
+  def pop_samples_and_tracks_info(%__MODULE__{} = engine) do
     {:ok, engine.samples_to_pop, %{engine | samples_to_pop: []}}
   end
 
@@ -105,17 +116,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.Engine do
         {[], engine}
 
       :moov ->
-        {tracks_info_raw, moov_timescales} = SamplesInfo.read_moov(box)
-        tracks_info = reject_unsupported_tracks_info(tracks_info_raw)
-
-        engine = %{
-          engine
-          | fsm_state: :reading_fragment_header,
-            tracks_info: tracks_info,
-            last_timescales: moov_timescales
-        }
-
-        {[], engine}
+        handle_moov(box, %{engine | fsm_state: :reading_fragment_header})
 
       _other ->
         raise """
@@ -135,10 +136,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.Engine do
         {[], engine}
 
       :moov ->
-        {tracks_info_raw, moov_timescales} = SamplesInfo.read_moov(box)
-        tracks_info = reject_unsupported_tracks_info(tracks_info_raw)
-
-        {[], %{engine | tracks_info: tracks_info, last_timescales: moov_timescales}}
+        handle_moov(box, engine)
 
       :sidx ->
         engine =
@@ -200,6 +198,16 @@ defmodule Membrane.MP4.Demuxer.CMAF.Engine do
         Encountered box type: #{inspect(box_name)}
         """
     end
+  end
+
+  defp handle_moov(moov_box, engine) do
+    {tracks_info_raw, moov_timescales} = SamplesInfo.read_moov(moov_box)
+    tracks_info = reject_unsupported_tracks_info(tracks_info_raw)
+
+    maybe_tracks_info =
+      if tracks_info == engine.tracks_info, do: [], else: [tracks_info: tracks_info]
+
+    {maybe_tracks_info, %{engine | tracks_info: tracks_info, last_timescales: moov_timescales}}
   end
 
   defp read_mdat(mdat_box, engine) do
