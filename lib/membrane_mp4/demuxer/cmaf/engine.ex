@@ -189,10 +189,10 @@ defmodule Membrane.MP4.Demuxer.CMAF.Engine do
     {tracks_info_raw, moov_timescales} = SamplesInfo.read_moov(moov_box)
     tracks_info = reject_unsupported_tracks_info(tracks_info_raw)
 
-    maybe_tracks_info =
+    new_tracks_info =
       if tracks_info == engine.tracks_info, do: [], else: [tracks_info: tracks_info]
 
-    {maybe_tracks_info, %{engine | tracks_info: tracks_info, last_timescales: moov_timescales}}
+    {new_tracks_info, %{engine | tracks_info: tracks_info, last_timescales: moov_timescales}}
   end
 
   defp read_mdat(mdat_box, engine) do
