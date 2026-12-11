@@ -55,8 +55,7 @@ defmodule Membrane.MP4.Demuxer.CMAF do
       engine: __MODULE__.Engine.new(),
       all_pads_connected?: false,
       track_to_pad_map: nil,
-      new_tracks_sent?: false,
-      stream_format_sent?: false
+      new_tracks_sent?: false
     }
 
     {[], state}
@@ -139,21 +138,14 @@ defmodule Membrane.MP4.Demuxer.CMAF do
   end
 
   defp maybe_stream(ctx, state) do
-    maybe_stream_formats =
-      if state.stream_format_sent?,
-        do: [],
-        else: get_stream_formats(state)
-
-    state = %{state | stream_format_sent?: true}
-
-    {buffers, state} = get_buffers(state)
+    {stream_formats_and_buffers, state} = get_stream_formats_and_buffers(state)
 
     maybe_end_of_streams =
       if ctx.pads.input.end_of_stream?,
         do: get_end_of_streams(ctx),
         else: []
 
-    {maybe_stream_formats ++ buffers ++ maybe_end_of_streams, state}
+    {stream_formats_and_buffers ++ maybe_end_of_streams, state}
   end
 
   defp resolve_all_pads_connected(ctx, state) do
@@ -256,35 +248,42 @@ defmodule Membrane.MP4.Demuxer.CMAF do
     """
   end
 
-  defp get_stream_formats(state) do
-    with {:ok, tracks_info} <- __MODULE__.Engine.get_tracks_info(state.engine) do
-      tracks_info
-      |> Enum.map(fn {track_id, track_format} ->
-        pad_ref = state.track_to_pad_map |> Map.fetch!(track_id)
-        {:stream_format, {pad_ref, track_format}}
+  defp get_stream_formats_and_buffers(state) do
+    {:ok, samples_and_tracks_info, engine} =
+      __MODULE__.Engine.pop_samples_and_tracks_info(state.engine)
+
+    actions =
+      Enum.flat_map(samples_and_tracks_info, fn
+        {:tracks_info, tracks_info} ->
+          get_stream_formats(tracks_info, state)
+
+        sample ->
+          pad_ref = state.track_to_pad_map |> Map.fetch!(sample.track_id)
+
+          buffer = %Membrane.Buffer{
+            payload: sample.payload,
+            pts: sample.pts |> Membrane.Time.milliseconds(),
+            dts: sample.dts |> Membrane.Time.milliseconds()
+          }
+
+          [buffer: {pad_ref, buffer}]
       end)
-    else
-      {:error, :not_available_yet} -> []
-    end
+
+    {actions, %{state | engine: engine}}
   end
 
-  defp get_buffers(state) do
-    {:ok, samples, engine} = __MODULE__.Engine.pop_samples(state.engine)
+  defp get_stream_formats(tracks_info, state) do
+    if Enum.sort(Map.keys(tracks_info)) != Enum.sort(Map.keys(state.track_to_pad_map)) do
+      raise """
+      A new CMAF header changed the set of tracks, which is not supported. \
+      Tracks ids were #{inspect(Map.keys(state.track_to_pad_map))}, \
+      now they are #{inspect(Map.keys(tracks_info))}
+      """
+    end
 
-    buffers =
-      Enum.map(samples, fn sample ->
-        pad_ref = state.track_to_pad_map |> Map.fetch!(sample.track_id)
-
-        buffer = %Membrane.Buffer{
-          payload: sample.payload,
-          pts: sample.pts |> Membrane.Time.milliseconds(),
-          dts: sample.dts |> Membrane.Time.milliseconds()
-        }
-
-        {:buffer, {pad_ref, buffer}}
-      end)
-
-    {buffers, %{state | engine: engine}}
+    Enum.map(tracks_info, fn {track_id, track_format} ->
+      {:stream_format, {Map.fetch!(state.track_to_pad_map, track_id), track_format}}
+    end)
   end
 
   defp get_end_of_streams(ctx) do
