@@ -43,7 +43,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.Engine do
   This function feeds the demuxer engine with the binary data containing
   content of CMAF MP4 files.
 
-  Then, demuxed stream samples can be retrieved using `pop_samples/1`.
+  Then, demuxed stream samples can be retrieved using `pop_samples_and_tracks_info/1`.
 
   The function raises if the binary data is malformed.
   """
@@ -82,24 +82,9 @@ defmodule Membrane.MP4.Demuxer.CMAF.Engine do
   end
 
   @doc """
-  Pops samples that have been demuxed from the CMAF stream provided in `feed!/2`.
-
-  Returns a tuple with `:ok` and a list of samples, and the updated demuxer engine
-  state.
-
-  The samples are instances of `Membrane.MP4.Demuxer.Sample`.
-
-  If no samples are available, it returns an empty list.
-  """
-  @spec pop_samples(t()) :: {:ok, [Sample.t()], t()}
-  def pop_samples(%__MODULE__{} = engine) do
-    {:ok, samples_and_tracks_info, engine} = pop_samples_and_tracks_info(engine)
-    {:ok, Enum.filter(samples_and_tracks_info, &is_struct(&1, Sample)), engine}
-  end
-
-  @doc """
-  Works like `pop_samples/1`, but the list also holds a `{:tracks_info, tracks_info}` entry
-  in each place where a CMAF header set or changed the tracks information.
+  Pops what has been demuxed from the CMAF stream provided in `feed!/2`: the samples and
+  a `{:tracks_info, tracks_info}` entry in each place where a CMAF header set or changed
+  the tracks information.
   """
   @spec pop_samples_and_tracks_info(t()) ::
           {:ok, [Sample.t() | {:tracks_info, %{(track_id :: integer()) => struct()}}], t()}
