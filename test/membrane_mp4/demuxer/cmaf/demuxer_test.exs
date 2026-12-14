@@ -18,8 +18,64 @@ defmodule Membrane.MP4.Demuxer.CMAF.DemuxerTest do
       segment = File.read!("test/fixtures/cmaf/with_skip.m4s")
 
       engine = Engine.new() |> Engine.feed!(header) |> Engine.feed!(segment)
-      {:ok, samples, _engine} = Engine.pop_samples(engine)
+      {:ok, samples, _engine} = pop_samples(engine)
       assert samples != []
+    end
+  end
+
+  describe "handling a new header between segments" do
+    test "pops the tracks info in the place where a header changed it" do
+      video = read_header_and_segment("ref_video")
+      audio = read_header_and_segment("ref_audio")
+
+      {:ok, [video_tracks_info | video_samples], _engine} =
+        Engine.new() |> Engine.feed!(video) |> Engine.pop_samples_and_tracks_info()
+
+      audio_engine = Engine.new() |> Engine.feed!(audio)
+
+      {:ok, audio_tracks_info_and_samples, _engine} =
+        Engine.pop_samples_and_tracks_info(audio_engine)
+
+      engine = Engine.new() |> Engine.feed!(video <> video <> audio)
+      {:ok, samples_and_tracks_info, _engine} = Engine.pop_samples_and_tracks_info(engine)
+
+      assert {:tracks_info, %{1 => %Membrane.H264{}}} = video_tracks_info
+
+      assert samples_and_tracks_info ==
+               [video_tracks_info] ++
+                 video_samples ++ video_samples ++ audio_tracks_info_and_samples
+
+      assert Engine.get_tracks_info(engine) == Engine.get_tracks_info(audio_engine)
+    end
+
+    test "makes the element send the new stream format" do
+      pipeline =
+        start_pipeline_with_testing_sink!([
+          "ref_video_header.mp4",
+          "ref_video_segment1.m4s",
+          "ref_video_hevc_header.mp4",
+          "ref_video_hevc_segment1.m4s"
+        ])
+
+      assert_sink_stream_format(pipeline, :sink, %Membrane.H264{})
+      assert_sink_stream_format(pipeline, :sink, %Membrane.H265{})
+      assert_end_of_stream(pipeline, :sink)
+      assert :ok == Pipeline.terminate(pipeline)
+    end
+
+    @tag :capture_log
+    test "makes the element raise when the set of tracks changes" do
+      Process.flag(:trap_exit, true)
+
+      pipeline =
+        start_pipeline_with_testing_sink!([
+          "ref_video_header.mp4",
+          "ref_video_segment1.m4s",
+          "muxed_audio_video/header.mp4"
+        ])
+
+      assert_receive {:EXIT, ^pipeline, {:membrane_child_crash, :demuxer, {error, _stack}}}
+      assert Exception.message(error) =~ "changed the set of tracks"
     end
   end
 
@@ -28,7 +84,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.DemuxerTest do
       fixture = File.read!("test/fixtures/cmaf/emsg.mp4")
 
       engine = Engine.new() |> Engine.feed!(fixture)
-      {:ok, samples, _engine} = Engine.pop_samples(engine)
+      {:ok, samples, _engine} = pop_samples(engine)
 
       emsg_samples = Enum.filter(samples, &Map.has_key?(&1.metadata, :emsg_pts_ms))
 
@@ -47,7 +103,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.DemuxerTest do
       segment = File.read!("test/fixtures/cmaf/ref_audio_segment1.m4s")
 
       engine = Engine.new() |> Engine.feed!(header) |> Engine.feed!(segment)
-      {:ok, samples, _engine} = Engine.pop_samples(engine)
+      {:ok, samples, _engine} = pop_samples(engine)
 
       assert samples != []
       assert Enum.all?(samples, fn sample -> sample.metadata == %{} end)
@@ -290,7 +346,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.DemuxerTest do
       fragment = gated_off_moof(3) <> box("mdat", <<1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3>>)
 
       engine = Engine.new() |> Engine.feed!(header) |> Engine.feed!(fragment)
-      {:ok, samples, _engine} = Engine.pop_samples(engine)
+      {:ok, samples, _engine} = pop_samples(engine)
 
       assert Enum.map(samples, & &1.payload) == [<<1, 1, 1, 1>>, <<2, 2, 2, 2>>, <<3, 3, 3, 3>>]
     end
@@ -301,7 +357,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.DemuxerTest do
       fragment = moof <> box("free", <<>>) <> box("mdat", <<1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3>>)
 
       engine = Engine.new() |> Engine.feed!(header) |> Engine.feed!(fragment)
-      {:ok, samples, _engine} = Engine.pop_samples(engine)
+      {:ok, samples, _engine} = pop_samples(engine)
 
       assert Enum.map(samples, & &1.payload) == [<<1, 1, 1, 1>>, <<2, 2, 2, 2>>, <<3, 3, 3, 3>>]
     end
@@ -342,7 +398,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.DemuxerTest do
 
       engine = Engine.new() |> Engine.feed!(header) |> Engine.feed!(fragment)
 
-      assert {:ok, [], _engine} = Engine.pop_samples(engine)
+      assert {:ok, [], _engine} = pop_samples(engine)
     end
 
     test "keeps an empty run from invalidating the one before it" do
@@ -350,7 +406,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.DemuxerTest do
       fragment = gated_off_moof([2, 0]) <> box("mdat", <<1, 1, 1, 1, 2, 2, 2, 2>>)
 
       engine = Engine.new() |> Engine.feed!(header) |> Engine.feed!(fragment)
-      {:ok, samples, _engine} = Engine.pop_samples(engine)
+      {:ok, samples, _engine} = pop_samples(engine)
 
       assert Enum.map(samples, & &1.payload) == [<<1, 1, 1, 1>>, <<2, 2, 2, 2>>]
     end
@@ -379,11 +435,34 @@ defmodule Membrane.MP4.Demuxer.CMAF.DemuxerTest do
       mdat = box("mdat", <<1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4>>)
 
       engine = Engine.new() |> Engine.feed!(header) |> Engine.feed!(moof <> mdat)
-      {:ok, samples, _engine} = Engine.pop_samples(engine)
+      {:ok, samples, _engine} = pop_samples(engine)
 
       assert Enum.map(samples, & &1.payload) ==
                [<<1, 1, 1, 1>>, <<2, 2, 2, 2>>, <<3, 3, 3, 3>>, <<4, 4, 4, 4>>]
     end
+  end
+
+  defp start_pipeline_with_testing_sink!(fixtures) do
+    spec =
+      child(:source, %Membrane.Testing.Source{
+        output: Enum.map(fixtures, &File.read!(Path.join("test/fixtures/cmaf", &1))),
+        stream_format: %Membrane.RemoteStream{type: :bytestream}
+      })
+      |> child(:demuxer, Membrane.MP4.Demuxer.CMAF)
+      |> via_out(Pad.ref(:output, 1))
+      |> child(:sink, Membrane.Testing.Sink)
+
+    Pipeline.start_link_supervised!(spec: spec)
+  end
+
+  defp pop_samples(engine) do
+    {:ok, samples_and_tracks_info, engine} = Engine.pop_samples_and_tracks_info(engine)
+    {:ok, Enum.reject(samples_and_tracks_info, &match?({:tracks_info, _info}, &1)), engine}
+  end
+
+  defp read_header_and_segment(name) do
+    File.read!("test/fixtures/cmaf/#{name}_header.mp4") <>
+      File.read!("test/fixtures/cmaf/#{name}_segment1.m4s")
   end
 
   defp box(type, body), do: <<8 + byte_size(body)::32, type::binary, body::binary>>
