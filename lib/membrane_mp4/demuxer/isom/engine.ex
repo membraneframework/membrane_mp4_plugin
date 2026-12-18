@@ -7,6 +7,7 @@ defmodule Membrane.MP4.Demuxer.ISOM.Engine do
 
   alias Membrane.MP4.Container
   alias Membrane.MP4.Container.Schema
+  alias Membrane.MP4.Demuxer.EditList
   alias Membrane.MP4.Demuxer.ISOM.SampleCursor
   alias Membrane.MP4.MovieBox.SampleTableBox
 
@@ -47,7 +48,8 @@ defmodule Membrane.MP4.Demuxer.ISOM.Engine do
   @type track :: %{
           sample_table: SampleTable.t(),
           cursor: SampleCursor.t(),
-          next_dts: non_neg_integer()
+          next_dts: non_neg_integer(),
+          edit_offset: integer()
         }
 
   @enforce_keys [:provide_data_cb]
@@ -98,8 +100,8 @@ defmodule Membrane.MP4.Demuxer.ISOM.Engine do
         timescale = track.sample_table.timescale
         dts = track.next_dts
         pts = dts + sample.sample_composition_offset
-        pts_ms = (pts / timescale * 1000) |> round()
-        dts_ms = (dts / timescale * 1000) |> round()
+        pts_ms = ((pts + track.edit_offset) / timescale * 1000) |> round()
+        dts_ms = ((dts + track.edit_offset) / timescale * 1000) |> round()
 
         state = %{state | provider_state: provider_state}
         state = put_in(state.tracks[track_id], %{track | next_dts: dts + sample.sample_delta})
@@ -115,7 +117,10 @@ defmodule Membrane.MP4.Demuxer.ISOM.Engine do
   @spec seek_in_samples(t(), track_id(), timestamp_ms :: non_neg_integer()) :: t()
   def seek_in_samples(state, track_id, timestamp_ms) do
     track = state.tracks[track_id]
-    timestamp_in_native_unit = timestamp_ms / 1000 * track.sample_table.timescale
+
+    timestamp_in_native_unit =
+      timestamp_ms / 1000 * track.sample_table.timescale - track.edit_offset
+
     track = skip_samples(track, timestamp_in_native_unit)
     put_in(state.tracks[track_id], track)
   end
@@ -192,7 +197,9 @@ defmodule Membrane.MP4.Demuxer.ISOM.Engine do
          %{
            sample_table: SampleTableBox.unpack(stbl, timescale),
            cursor: SampleCursor.new(stbl),
-           next_dts: 0
+           next_dts: 0,
+           edit_offset:
+             EditList.offset(boxes, state.boxes[:moov].children[:mvhd].fields.timescale)
          }}
       end)
 
