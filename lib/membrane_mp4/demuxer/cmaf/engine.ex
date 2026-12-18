@@ -16,6 +16,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.Engine do
     :samples_info,
     :fsm_state,
     :last_timescales,
+    :last_edit_offsets,
     :how_many_segment_bytes_read,
     :tracks_info,
     :pending_emsg
@@ -33,6 +34,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.Engine do
       samples_info: nil,
       fsm_state: :reading_cmaf_header,
       last_timescales: %{},
+      last_edit_offsets: %{},
       how_many_segment_bytes_read: 0,
       tracks_info: nil,
       pending_emsg: nil
@@ -186,13 +188,20 @@ defmodule Membrane.MP4.Demuxer.CMAF.Engine do
   end
 
   defp handle_moov(moov_box, engine) do
-    {tracks_info_raw, moov_timescales} = SamplesInfo.read_moov(moov_box)
+    {tracks_info_raw, moov_timescales, edit_offsets} = SamplesInfo.read_moov(moov_box)
     tracks_info = reject_unsupported_tracks_info(tracks_info_raw)
 
     new_tracks_info =
       if tracks_info == engine.tracks_info, do: [], else: [tracks_info: tracks_info]
 
-    {new_tracks_info, %{engine | tracks_info: tracks_info, last_timescales: moov_timescales}}
+    engine = %{
+      engine
+      | tracks_info: tracks_info,
+        last_timescales: moov_timescales,
+        last_edit_offsets: edit_offsets
+    }
+
+    {new_tracks_info, engine}
   end
 
   defp read_mdat(mdat_box, engine) do
@@ -211,6 +220,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.Engine do
     samples =
       Enum.map(this_mdat_samples, fn sample ->
         timescale = engine.last_timescales[sample.track_id]
+        presentation_ts = sample.ts + engine.last_edit_offsets[sample.track_id]
 
         payload =
           mdat_box.content
@@ -220,12 +230,12 @@ defmodule Membrane.MP4.Demuxer.CMAF.Engine do
           )
 
         dts =
-          Ratio.new(sample.ts, timescale)
+          Ratio.new(presentation_ts, timescale)
           |> Ratio.mult(1000)
           |> Ratio.floor()
 
         pts =
-          Ratio.new(sample.ts + sample.composition_offset, timescale)
+          Ratio.new(presentation_ts + sample.composition_offset, timescale)
           |> Ratio.mult(1000)
           |> Ratio.floor()
 

@@ -7,6 +7,7 @@ defmodule Membrane.MP4.Demuxer.ISOM.SamplesInfo do
 
   alias Membrane.{AV1, Buffer, Time}
   alias Membrane.MP4.Container
+  alias Membrane.MP4.Demuxer.EditList
   alias Membrane.MP4.MovieBox.SampleTableBox
   alias Membrane.MP4.Track.SampleTable
 
@@ -16,6 +17,7 @@ defmodule Membrane.MP4.Demuxer.ISOM.SamplesInfo do
     :samples,
     :tracks_number,
     :timescales,
+    :edit_offsets,
     :last_dts,
     :sample_tables,
     :mdat_iterator
@@ -40,6 +42,9 @@ defmodule Membrane.MP4.Demuxer.ISOM.SamplesInfo do
           ],
           timescales: %{
             (track_id :: pos_integer()) => timescale :: pos_integer()
+          },
+          edit_offsets: %{
+            (track_id :: pos_integer()) => edit_offset :: integer()
           },
           last_dts: %{
             (track_id :: pos_integer()) => last_dts :: Ratio.t() | nil
@@ -129,7 +134,9 @@ defmodule Membrane.MP4.Demuxer.ISOM.SamplesInfo do
     last_dts = Map.put(samples_info.last_dts, track_id, dts)
     samples_info = %{samples_info | last_dts: last_dts}
 
-    {Ratio.trunc(dts), Ratio.trunc(pts), samples_info}
+    edit_offset = scalify(samples_info.edit_offsets[track_id], timescale)
+
+    {Ratio.trunc(dts + edit_offset), Ratio.trunc(pts + edit_offset), samples_info}
   end
 
   defp scalify(delta, timescale) do
@@ -190,6 +197,7 @@ defmodule Membrane.MP4.Demuxer.ISOM.SamplesInfo do
       samples: samples,
       tracks_number: map_size(sample_tables),
       timescales: timescales,
+      edit_offsets: get_edit_offsets(moov),
       last_dts: last_dts,
       sample_tables: sample_tables,
       mdat_iterator: mdat_beginning
@@ -205,6 +213,15 @@ defmodule Membrane.MP4.Demuxer.ISOM.SamplesInfo do
          boxes[:mdia].children[:minf].children[:stbl],
          boxes[:mdia].children[:mdhd].fields.timescale
        )}
+    end)
+  end
+
+  defp get_edit_offsets(%{children: boxes}) do
+    boxes
+    |> Keyword.get_values(:trak)
+    |> Map.new(fn %{children: trak_boxes} ->
+      {trak_boxes[:tkhd].fields.track_id,
+       EditList.offset(trak_boxes, boxes[:mvhd].fields.timescale)}
     end)
   end
 
