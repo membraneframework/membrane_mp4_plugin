@@ -137,6 +137,26 @@ defmodule Membrane.MP4.Container.Schema.Default do
                           height: :fp16d16
                         ]
                   ],
+                  edts: [
+                    elst: [
+                      version: 0,
+                      fields:
+                        @full_box ++
+                          [
+                            entry_count: :uint32,
+                            entry_list:
+                              {:list,
+                               [
+                                 segment_duration: {:uint32, when: {:version, value: 0}},
+                                 segment_duration: {:uint64, when: {:version, value: 1}},
+                                 media_time: {:int32, when: {:version, value: 0}},
+                                 media_time: {:int64, when: {:version, value: 1}},
+                                 media_rate_integer: :int16,
+                                 media_rate_fraction: :int16
+                               ]}
+                          ]
+                    ]
+                  ],
                   mdia: [
                     mdhd: [
                       version: 0,
