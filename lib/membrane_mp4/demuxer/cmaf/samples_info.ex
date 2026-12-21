@@ -3,6 +3,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.SamplesInfo do
 
   alias Membrane.MP4.Demuxer.EditList
   alias Membrane.MP4.MovieBox.SampleTableBox
+  alias Membrane.StreamFormat
 
   @type sample_description :: %{
           duration: non_neg_integer(),
@@ -15,7 +16,7 @@ defmodule Membrane.MP4.Demuxer.CMAF.SamplesInfo do
         }
 
   @spec read_moov(moov_box :: map()) ::
-          {stream_formats :: %{(track_id :: non_neg_integer()) => stream_format :: struct()},
+          {stream_formats :: %{(track_id :: non_neg_integer()) => StreamFormat.t() | nil},
            timescales :: %{(track_id :: non_neg_integer()) => timescale :: pos_integer()},
            edit_offsets :: %{(track_id :: non_neg_integer()) => edit_offset :: integer()}}
   def read_moov(%{children: boxes}) do
