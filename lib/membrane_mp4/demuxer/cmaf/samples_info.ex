@@ -15,8 +15,9 @@ defmodule Membrane.MP4.Demuxer.CMAF.SamplesInfo do
         }
 
   @spec read_moov(moov_box :: map()) ::
-          {%{non_neg_integer() => struct()}, %{non_neg_integer() => pos_integer()},
-           %{non_neg_integer() => integer()}}
+          {stream_formats :: %{(track_id :: non_neg_integer()) => stream_format :: struct()},
+           timescales :: %{(track_id :: non_neg_integer()) => timescale :: pos_integer()},
+           edit_offsets :: %{(track_id :: non_neg_integer()) => edit_offset :: integer()}}
   def read_moov(%{children: boxes}) do
     tracks =
       boxes
