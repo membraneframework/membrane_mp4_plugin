@@ -28,7 +28,7 @@ defmodule Membrane.MP4.Demuxer.EditList do
 
       _unsupported ->
         Membrane.Logger.warning(
-          "Ignoring an edit list that is more than one media edit after empty edits: #{inspect(empty_edits ++ media_edits)}"
+          "Ignoring an edit list that is not empty edits followed by a single media edit with rate 1:#{inspect(empty_edits ++ media_edits)}"
         )
 
         0
