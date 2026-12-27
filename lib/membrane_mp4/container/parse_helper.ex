@@ -9,6 +9,9 @@ defmodule Membrane.MP4.Container.ParseHelper do
 
   @type context_t() :: %{atom() => integer()}
 
+  # QuickTime allows a list of child boxes to end with a 32-bit zero
+  @quicktime_terminator <<0::32>>
+
   @spec parse_boxes(binary, Schema.t(), context_t(), Container.t()) ::
           {:ok, Container.t(), binary(), context_t()}
           | {:error, Container.parse_error_context_t()}
@@ -25,7 +28,7 @@ defmodule Membrane.MP4.Container.ParseHelper do
             {:ok, %{name: name, content_size: content_size, header_size: header_size}, rest} <-
               Header.parse(data, schema),
           content: <<content::binary-size(^content_size), data::binary>> <- rest,
-          do: box_schema = Map.fetch!(boxes_layout, name),
+          allowed: {:ok, box_schema} <- Map.fetch(boxes_layout, name),
           black_box?: false <- box_schema.black_box?,
           try:
             {:ok, {fields, rest}, context} <- parse_fields(content, box_schema.fields, context),
@@ -37,7 +40,7 @@ defmodule Membrane.MP4.Container.ParseHelper do
                 context,
                 []
               ),
-          leftover: <<>> <- rest do
+          leftover: true <- rest in [<<>>, @quicktime_terminator] do
       box = %{fields: fields, children: children, size: content_size, header_size: header_size}
       do_parse_boxes(data, schema, context, [{name, box} | acc])
     else
@@ -64,8 +67,14 @@ defmodule Membrane.MP4.Container.ParseHelper do
         box = %{content: content, size: content_size, header_size: header_size}
         do_parse_boxes(data, schema, context, [{name, box} | acc])
 
-      leftover: leftover ->
-        {:error, [box: name, reason: {:non_empty_leftover, leftover}]}
+      # a name from the schema, but not one expected in this parent box
+      allowed: :error ->
+        name = name |> Atom.to_string() |> String.pad_trailing(4)
+        box = %{name: name, content: content, size: content_size, header_size: header_size}
+        do_parse_boxes(data, schema, context, [{:unknown, box} | acc])
+
+      leftover: false ->
+        {:error, [box: name, reason: {:non_empty_leftover, rest}]}
 
       try: {:error, context} ->
         {:error, [box: name] ++ context}
@@ -103,6 +112,15 @@ defmodule Membrane.MP4.Container.ParseHelper do
     case data do
       <<^reserved::bitstring-size(^size), rest::bitstring>> -> {:ok, {[], rest}, context}
       data -> parse_field_error(data, :reserved, expected: reserved)
+    end
+  end
+
+  def parse_field(data, {:ignored, default}, context) do
+    size = bit_size(default)
+
+    case data do
+      <<_ignored::bitstring-size(^size), rest::bitstring>> -> {:ok, {[], rest}, context}
+      data -> parse_field_error(data, :ignored)
     end
   end
 
@@ -258,8 +276,8 @@ defmodule Membrane.MP4.Container.ParseHelper do
     if :variable in widths, do: :variable, else: Enum.sum(widths)
   end
 
-  defp entry_bit_width({:reserved, reserved}, _context) do
-    bit_size(reserved)
+  defp entry_bit_width({kind, value}, _context) when kind in [:reserved, :ignored] do
+    bit_size(value)
   end
 
   defp entry_bit_width({type, when: when_clause}, context) do

@@ -10,16 +10,17 @@ defmodule Membrane.MP4.Container.Schema.Default do
   @visual_sample_entry @full_box ++
                          [
                            num_of_entries: :uint32,
-                           reserved: <<0::128>>,
+                           # QuickTime keeps the version, vendor and quality here
+                           ignored: <<0::128>>,
                            width: :uint16,
                            height: :uint16,
                            horizresolution: :fp16d16,
                            vertresolution: :fp16d16,
-                           reserved: <<0::32>>,
+                           ignored: <<0::32>>,
                            frame_count: :uint16,
                            compressor_name: :str256,
                            depth: :uint16,
-                           reserved: <<-1::16-integer>>
+                           ignored: <<-1::16-integer>>
                          ]
 
   @avc_schema [
@@ -62,6 +63,11 @@ defmodule Membrane.MP4.Container.Schema.Default do
         v_spacing: :uint32
       ]
     ]
+  ]
+
+  @esds_schema [
+    version: 0,
+    fields: @full_box ++ [elementary_stream_descriptor: :bin]
   ]
 
   @schema_def ftyp: [
@@ -160,9 +166,10 @@ defmodule Membrane.MP4.Container.Schema.Default do
                       fields:
                         @full_box ++
                           [
-                            reserved: <<0::32>>,
+                            # QuickTime keeps the component type and manufacturer here
+                            ignored: <<0::32>>,
                             handler_type: :str32,
-                            reserved: <<0::96>>,
+                            ignored: <<0::96>>,
                             name: :str
                           ]
                     ],
@@ -216,22 +223,25 @@ defmodule Membrane.MP4.Container.Schema.Default do
                             fields: [
                               reserved: <<0::6*8>>,
                               data_reference_index: :uint16,
-                              encoding_version: :uint16,
+                              encoding_version: {:uint16, store: :encoding_version},
                               encoding_revision: :uint16,
                               encoding_vendor: :uint32,
                               channel_count: :uint16,
                               sample_size: :uint16,
                               compression_id: :uint16,
                               packet_size: :uint16,
-                              sample_rate: :fp16d16
+                              sample_rate: :fp16d16,
+                              # QuickTime sound description v1
+                              samples_per_packet: {:uint32, when: {:encoding_version, value: 1}},
+                              bytes_per_packet: {:uint32, when: {:encoding_version, value: 1}},
+                              bytes_per_frame: {:uint32, when: {:encoding_version, value: 1}},
+                              bytes_per_sample: {:uint32, when: {:encoding_version, value: 1}}
                             ],
-                            esds: [
-                              version: 0,
-                              fields:
-                                @full_box ++
-                                  [
-                                    elementary_stream_descriptor: :bin
-                                  ]
+                            esds: @esds_schema,
+                            # QuickTime puts esds here instead of directly in mp4a
+                            wave: [
+                              fields: [],
+                              esds: @esds_schema
                             ]
                           ],
                           Opus: [
@@ -297,10 +307,9 @@ defmodule Membrane.MP4.Container.Schema.Default do
                                   {:list,
                                    [
                                      sample_count: :uint32,
-                                     sample_composition_offset:
-                                       {:uint32, when: {:version, value: 0}},
-                                     sample_composition_offset:
-                                       {:int32, when: {:version, value: 1}}
+                                     # unsigned in ISO version 0, but QuickTime writes
+                                     # negative offsets there as well
+                                     sample_composition_offset: :int32
                                    ]}
                               ]
                         ],

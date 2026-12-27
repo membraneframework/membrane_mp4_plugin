@@ -25,6 +25,7 @@ defmodule Membrane.MP4.Container.Schema do
 
   @type schema_def_field_t ::
           {:reserved, bitstring}
+          | {:ignored, bitstring}
           | {field_name :: atom,
              schema_def_primitive_t
              | {:list, schema_def_primitive_t | [schema_def_field_t]}
@@ -77,9 +78,13 @@ defmodule Membrane.MP4.Container.Schema do
   A box field type.
 
   It may contain a primitive, a list or nested fields. Lists last till the end of a box.
+
+  A `:reserved` field has to hold the given value. An `:ignored` field may hold any value
+  when parsed, which is then dropped, and is serialized as the given value.
   """
   @type field_t ::
           {:reserved, bitstring}
+          | {:ignored, bitstring}
           | {field_name :: atom, primitive_t | {:list, any} | [field_t]}
 
   @type t :: %__MODULE__{
@@ -145,7 +150,7 @@ defmodule Membrane.MP4.Container.Schema do
     {name, parse_fields(subfields)}
   end
 
-  defp parse_field({:reserved, _reserved} = field), do: field
+  defp parse_field({kind, _value} = field) when kind in [:reserved, :ignored], do: field
 
   defp parse_field({name, type}) when is_atom(type) do
     type =
@@ -208,7 +213,7 @@ defmodule Membrane.MP4.Container.Schema do
 
   defp validate_entry!(name, fields) when is_list(fields) do
     Enum.each(fields, fn
-      {:reserved, _reserved} -> :ok
+      {kind, _value} when kind in [:reserved, :ignored] -> :ok
       {_field, type} -> validate_entry!(name, type)
     end)
   end

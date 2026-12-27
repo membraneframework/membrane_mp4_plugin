@@ -134,7 +134,7 @@ defmodule Membrane.MP4.Container.SerializeHelper do
 
   defp serialize_field(term, subfields, context) when is_list(subfields) and is_map(term) do
     Bunch.Enum.try_map_reduce(subfields, context, fn
-      {:reserved, data}, context ->
+      {kind, data}, context when kind in [:reserved, :ignored] ->
         {{:ok, data}, context}
 
       {name, type}, context ->

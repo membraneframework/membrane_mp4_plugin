@@ -210,4 +210,58 @@ defmodule Membrane.MP4.ContainerTest do
       :bin |> sized_list_schema() |> Container.Schema.parse()
     end
   end
+
+  describe "QuickTime" do
+    test "movie parses and serializes to a movie with the same boxes" do
+      for file <- ["quicktime_h264.mov", "quicktime_hevc.mov"] do
+        {boxes, <<>>} = @isom_fixtures |> Path.join(file) |> File.read!() |> Container.parse!()
+        {reparsed, <<>>} = boxes |> Container.serialize!() |> Container.parse!()
+
+        assert drop_sizes(reparsed) == drop_sizes(boxes)
+      end
+    end
+
+    test "a known box in an unexpected parent is stored as :unknown and round-trips" do
+      hdlr = <<12::32, "hdlr", 1, 2, 3, 4>>
+      minf = <<8 + byte_size(hdlr)::32, "minf", hdlr::binary>>
+      mdia = <<8 + byte_size(minf)::32, "mdia", minf::binary>>
+      trak = <<8 + byte_size(mdia)::32, "trak", mdia::binary>>
+      data = <<8 + byte_size(trak)::32, "moov", trak::binary>>
+
+      assert {boxes, <<>>} = Container.parse!(data)
+
+      assert [unknown: %{name: "hdlr", content: <<1, 2, 3, 4>>}] =
+               Container.get_box(boxes, [:moov, :trak, :mdia, :minf]).children
+
+      assert Container.serialize!(boxes) == data
+    end
+
+    test "an ignored field accepts any value and is serialized as its default" do
+      schema = Container.Schema.parse(test: [fields: [ignored: <<0::16>>, v: :uint8]])
+
+      assert {:ok, boxes, <<>>} = Container.parse(<<11::32, "test", 1, 2, 3>>, schema)
+      assert [test: %{fields: %{v: 3}}] = boxes
+      assert Container.serialize!(boxes, schema) == <<11::32, "test", 0, 0, 3>>
+
+      assert Container.parse(<<9::32, "test", 1>>, schema) ==
+               {:error, box: :test, field: :ignored, data: <<1>>}
+    end
+
+    test "only a 32-bit zero may follow the last child box" do
+      schema = Container.Schema.parse(test: [fields: [v: :uint8]])
+
+      assert {:ok, [test: %{fields: %{v: 1}}], <<>>} =
+               Container.parse(<<13::32, "test", 1, 0::32>>, schema)
+
+      assert {:error, box: :test, reason: {:non_empty_leftover, <<1::32>>}} =
+               Container.parse(<<13::32, "test", 1, 1::32>>, schema)
+    end
+
+    defp drop_sizes(boxes) do
+      Enum.map(boxes, fn {name, box} ->
+        box = Map.drop(box, [:size, :header_size])
+        {name, if(box[:children], do: Map.update!(box, :children, &drop_sizes/1), else: box)}
+      end)
+    end
+  end
 end

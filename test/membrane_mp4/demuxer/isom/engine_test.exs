@@ -48,4 +48,45 @@ defmodule Membrane.MP4.Demuxer.ISOM.EngineTest do
       assert sought == expected
     end
   end
+
+  describe "QuickTime movie" do
+    for {file, video} <- [
+          {"quicktime_h264.mov", Membrane.H264},
+          {"quicktime_hevc.mov", Membrane.H265}
+        ] do
+      test "#{file} has readable video and audio, and its metadata track has no format" do
+        data = File.read!("test/fixtures/isom/#{unquote(file)}")
+
+        engine =
+          Engine.new(fn start, size, state ->
+            {binary_part(data, start, min(size, byte_size(data) - start)), state}
+          end)
+
+        assert %{1 => video, 2 => audio, 3 => metadata} = Engine.get_tracks_info(engine)
+
+        assert %unquote(video){width: 1920, height: 1080} = video.sample_description
+        assert %Membrane.AAC{sample_rate: 44_100, channels: 1} = audio.sample_description
+        assert {:esds, <<3, _rest::binary>>} = audio.sample_description.config
+        assert metadata.sample_description == nil
+
+        frames = read_all(engine, 1)
+        assert length(frames) == 60
+
+        # frames are 33 ms apart, so an offset read as unsigned would be far off
+        assert Enum.all?(frames, &(abs(&1.pts - &1.dts) < 200))
+        assert frames |> Enum.map(& &1.pts) |> Enum.uniq() |> length() == 60
+
+        # each payload is made of whole length-prefixed NAL units
+        assert Enum.all?(frames, &whole_nal_units?(&1.payload))
+        assert Enum.count(read_all(engine, 2)) == Enum.count(audio.sample_sizes)
+      end
+    end
+
+    defp whole_nal_units?(<<>>), do: true
+
+    defp whole_nal_units?(<<size::32, _nal::binary-size(size), rest::binary>>),
+      do: whole_nal_units?(rest)
+
+    defp whole_nal_units?(_other), do: false
+  end
 end
