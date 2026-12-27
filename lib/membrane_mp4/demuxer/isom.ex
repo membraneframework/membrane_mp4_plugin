@@ -420,10 +420,10 @@ defmodule Membrane.MP4.Demuxer.ISOM do
   end
 
   defp get_buffer_actions(samples, state) do
-    Enum.map(samples, fn {buffer, track_id} ->
-      pad_id = state.track_to_pad_id[track_id]
+    # tracks of unsupported sample types have no pad
+    for {buffer, track_id} <- samples, pad_id = state.track_to_pad_id[track_id] do
       {:buffer, {Pad.ref(:output, pad_id), buffer}}
-    end)
+    end
   end
 
   defp parse_header(data) do

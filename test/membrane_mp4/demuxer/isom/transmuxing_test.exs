@@ -7,6 +7,7 @@ defmodule Membrane.MP4.Demuxer.ISOM.TransmuxingTest do
   require Membrane.Pad
 
   alias Membrane.MP4.Container
+  alias Membrane.MP4.Demuxer.ISOM.Engine
   alias Membrane.Pad
 
   alias Membrane.Testing.Pipeline
@@ -83,6 +84,56 @@ defmodule Membrane.MP4.Demuxer.ISOM.TransmuxingTest do
     assert Enum.any?(input_ctts.fields.entry_list, &(&1.sample_composition_offset < 0))
     assert output_ctts.fields.version == 1
     assert Enum.any?(output_ctts.fields.entry_list, &(&1.sample_composition_offset < 0))
+  end
+
+  for file <- ["quicktime_h264.mov", "quicktime_hevc.mov"] do
+    @tag :tmp_dir
+    test "video and audio of #{file} into MP4", %{tmp_dir: dir} do
+      # Generated with AVAssetWriter: 2 s of H264 or HEVC with B-frames, AAC and timed metadata
+      in_path = "test/fixtures/isom/#{unquote(file)}"
+      out_path = Path.join(dir, "out.mp4")
+
+      pipeline =
+        Pipeline.start_link_supervised!(
+          spec: [
+            child(:file, %Membrane.File.Source{location: in_path, seekable?: true})
+            |> child(:demuxer, %Membrane.MP4.Demuxer.ISOM{optimize_for_non_fast_start?: true})
+            |> via_out(Pad.ref(:output, 1), options: [kind: :video])
+            |> child(:muxer, %Membrane.MP4.Muxer.ISOM{fast_start: true})
+            |> child(:sink, %Membrane.File.Sink{location: out_path}),
+            get_child(:demuxer)
+            |> via_out(Pad.ref(:output, 2), options: [kind: :audio])
+            |> get_child(:muxer)
+          ]
+        )
+
+      assert_end_of_stream(pipeline, :sink, :input, 6000)
+      assert :ok == Pipeline.terminate(pipeline)
+
+      assert Enum.sort(samples(in_path)) == Enum.sort(samples(out_path))
+    end
+  end
+
+  # every sample of the video and audio tracks, with the tracks told apart by their format
+  defp samples(path) do
+    data = File.read!(path)
+
+    engine =
+      Engine.new(fn start, size, state ->
+        {binary_part(data, start, min(size, byte_size(data) - start)), state}
+      end)
+
+    for {id, %{sample_description: %format{}}} <- Engine.get_tracks_info(engine),
+        sample <- Stream.unfold(engine, &next_sample(&1, id)) do
+      {format, sample.dts, sample.pts, sample.payload}
+    end
+  end
+
+  defp next_sample(engine, track_id) do
+    case Engine.read_sample(engine, track_id) do
+      {:ok, sample, engine} -> {sample, engine}
+      :end_of_stream -> nil
+    end
   end
 
   defp start_testing_pipeline!(opts) do

@@ -404,9 +404,10 @@ defmodule Membrane.MP4.MovieBox.SampleTableBox do
 
   defp unpack_sample_description(%{children: [{:mp4a, %{children: boxes, fields: fields}}]}) do
     {sample_rate, 0} = fields.sample_rate
+    esds = boxes[:esds] || boxes[:wave].children[:esds]
 
     %AAC{
-      config: {:esds, boxes[:esds].fields.elementary_stream_descriptor},
+      config: {:esds, esds.fields.elementary_stream_descriptor},
       sample_rate: sample_rate,
       channels: fields.channel_count
     }
